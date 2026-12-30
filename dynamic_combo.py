@@ -1,4 +1,10 @@
 import random as _random
+import re
+
+
+SPECIAL_EMPTY = {"#none", "#пусто"}
+SPECIAL_RANDOM = {"#random", "#случайно"}
+SPECIAL_LINES = SPECIAL_EMPTY | SPECIAL_RANDOM
 
 
 class DynamicComboGenerator:
@@ -9,15 +15,59 @@ class DynamicComboGenerator:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "multiline_entries": ("STRING", {"multiline": True, "default": "Option_1\nOption_2\nOption_3"}),
+                "multiline_entries": ("STRING", {
+                    "multiline": True,
+                    "default": "Option_1\nOption_2\nOption_3",
+                    "tooltip": (
+                        "One entry per line. Each non-empty line becomes an option in the combo list. "
+                        "Special lines (case-insensitive): #None / #Пусто - VALUE returns an empty string; "
+                        "#Random / #Случайно - VALUE returns a random line. "
+                        "Special lines are never picked by the random choice."
+                    ),
+                }),
                 # Start with a placeholder array; the JS file will dynamically swap these options out
-                "selected_value": (["Option_1"], {}),
-                # When enabled, VALUE also returns the random line instead of the selected one
-                "random": ("BOOLEAN", {"default": False}),
+                "selected_value": (["Option_1"], {
+                    "tooltip": (
+                        "Line returned by VALUE. #None / #Пусто -> empty string; "
+                        "#Random / #Случайно -> random line (same as RANDOM_VALUE)."
+                    ),
+                }),
             },
             "optional": {
                 # Seed for RANDOM_VALUE: same seed always picks the same line
-                "seed": ("INT", {"default": 0, "min": 0, "max": 0xFFFFFFFF, "control_after_generate": True}),
+                "seed": ("INT", {
+                    "default": 0,
+                    "min": 0,
+                    "max": 0xFFFFFFFF,
+                    "control_after_generate": True,
+                    "tooltip": (
+                        "Seed used to pick the random line (for #Random / #Случайно and RANDOM_VALUE). "
+                        "Same seed always picks the same line."
+                    ),
+                }),
+                "clean_pattern": ("STRING", {
+                    "default": "",
+                    "advanced": True,
+                    "tooltip": (
+                        "Pattern applied to VALUE/RANDOM_VALUE only (combo list and FULL_TEXT stay intact). "
+                        "Empty = no cleaning. Special lines are resolved before cleaning."
+                    ),
+                }),
+                "clean_replace": ("STRING", {
+                    "default": "\\1",
+                    "advanced": True,
+                    "tooltip": "Replacement text. In regex mode use backreferences like \\1, \\2.",
+                }),
+                "clean_regex": ("BOOLEAN", {
+                    "default": False,
+                    "advanced": True,
+                    "tooltip": "False = plain text match, True = regular expression.",
+                }),
+                "clean_case_insensitive": ("BOOLEAN", {
+                    "default": False,
+                    "advanced": True,
+                    "tooltip": "Ignore case while matching clean_pattern.",
+                }),
             },
         }
 
@@ -27,11 +77,37 @@ class DynamicComboGenerator:
     FUNCTION = "process_combo"
     CATEGORY = "CustomRouting"
 
-    def process_combo(self, multiline_entries, selected_value, seed=0, random=False):
+    @staticmethod
+    def _clean(text, pattern, replace, use_regex, case_insensitive):
+        if not pattern:
+            return text
+        flags = re.IGNORECASE if case_insensitive else 0
+        if use_regex:
+            try:
+                return re.sub(pattern, replace, text, flags=flags)
+            except re.error:
+                return text
+        return re.sub(re.escape(pattern), lambda _: replace, text, flags=flags)
+
+    def process_combo(self, multiline_entries, selected_value, seed=0,
+                      clean_pattern="", clean_replace="\\1", clean_regex=False, clean_case_insensitive=False):
         lines = [line.strip() for line in str(multiline_entries).split("\n") if line.strip()]
-        random_value = lines[_random.Random(seed).randrange(len(lines))] if lines else ""
-        # Fallback security: return whatever value is currently written/selected
-        value = random_value if random else str(selected_value)
+        # Special lines must never be picked by the random choice
+        pool = [line for line in lines if line.lower() not in SPECIAL_LINES]
+        random_line = pool[_random.Random(seed).randrange(len(pool))] if pool else ""
+
+        selected = str(selected_value)
+        selected_lower = selected.strip().lower()
+        if selected_lower in SPECIAL_EMPTY:
+            value = ""
+        elif selected_lower in SPECIAL_RANDOM:
+            value = random_line
+        else:
+            # Fallback security: return whatever value is currently written/selected
+            value = selected
+
+        value = self._clean(value, clean_pattern, clean_replace, clean_regex, clean_case_insensitive)
+        random_value = self._clean(random_line, clean_pattern, clean_replace, clean_regex, clean_case_insensitive)
         return (value, random_value, str(multiline_entries))
 
     @classmethod
