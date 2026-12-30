@@ -13,14 +13,14 @@ class DynamicComboGenerator:
         }
 
     # Outputting wildcard "*" allows the Set/Get system to bypass rigid connection validation
-    RETURN_TYPES = ("*",)
-    RETURN_NAMES = ("VALUE",)
+    RETURN_TYPES = ("*", "*")
+    RETURN_NAMES = ("VALUE", "FULL_TEXT")
     FUNCTION = "process_combo"
     CATEGORY = "CustomRouting"
 
     def process_combo(self, multiline_entries, selected_value):
         # Fallback security: return whatever value is currently written/selected
-        return (str(selected_value),)
+        return (str(selected_value), str(multiline_entries))
 
     @classmethod
     def VALIDATE_INPUTS(cls, **kwargs):
